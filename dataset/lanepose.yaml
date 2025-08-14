@@ -1,0 +1,20 @@
+# dataset path
+train: 
+
+  - /home/Disk/Desktop/AI/dataset/lanepose/20220830/images
+
+
+val: 
+
+  - /home/Disk/Desktop/AI/dataset/lanepose/20220830/images
+
+
+# Keypoints
+kpt_shape: [15, 3] # number of keypoints, number of dims (2 for x,y or 3 for x,y,visible)
+flip_idx: [0, 1,2,3,4,5,6,7,8,9,10,11,12,13,14]
+
+# number of detection classes
+nc: 7
+# class names
+names: ['roadlane','car','rider','person', 'lights', 'sign_c', 'sing_t']
+# names: ['roadlane']
