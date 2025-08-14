@@ -30,5 +30,5 @@ results = model.train(data='./dataset/lanepose.yaml',
                       cos_lr=True,
 #                       pose = 32.0,
 #                       box = 6.0,
-                      name="test1"
+                      name="test"
                       )
