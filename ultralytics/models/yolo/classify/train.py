@@ -11,7 +11,11 @@ from ultralytics.models import yolo
 from ultralytics.nn.tasks import ClassificationModel
 from ultralytics.utils import DEFAULT_CFG, LOGGER, RANK
 from ultralytics.utils.plotting import plot_images, plot_results
-from ultralytics.utils.torch_utils import is_parallel, strip_optimizer, torch_distributed_zero_first
+from ultralytics.utils.torch_utils import (
+    is_parallel,
+    strip_optimizer,
+    torch_distributed_zero_first,
+)
 
 
 class ClassificationTrainer(BaseTrainer):

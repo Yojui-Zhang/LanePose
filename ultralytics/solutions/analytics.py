@@ -6,7 +6,10 @@ from typing import Any, Dict, Optional
 import cv2
 import numpy as np
 
-from ultralytics.solutions.solutions import BaseSolution, SolutionResults  # Import a parent class
+from ultralytics.solutions.solutions import (  # Import a parent class
+    BaseSolution,
+    SolutionResults,
+)
 
 
 class Analytics(BaseSolution):
