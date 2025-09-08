@@ -55,11 +55,11 @@ from .block import (
     Proto,
     RepC3,
     RepNCSPELAN4,
+    RepVGGBlock,
     RepVGGDW,
     ResNetLayer,
     SCDown,
     TorchVision,
-    RepVGGBlock,
 )
 from .conv import (
     CBAM,

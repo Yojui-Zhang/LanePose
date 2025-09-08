@@ -1,25 +1,30 @@
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
 
-from typing import Any, Dict, List, Tuple
+import csv
+
+# ==============================================
+from pathlib import Path
+from typing import Any
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from ultralytics.utils import LOGGER, RANK
 from ultralytics.utils.metrics import OKS_SIGMA
 from ultralytics.utils.ops import crop_mask, xywh2xyxy, xyxy2xywh
-from ultralytics.utils.tal import RotatedTaskAlignedAssigner, TaskAlignedAssigner, dist2bbox, dist2rbox, make_anchors
+from ultralytics.utils.tal import (
+    RotatedTaskAlignedAssigner,
+    TaskAlignedAssigner,
+    dist2bbox,
+    dist2rbox,
+    make_anchors,
+)
 from ultralytics.utils.torch_utils import autocast
 
 from .metrics import bbox_iou, probiou
 from .tal import bbox2dist
 
-# ==============================================
-from pathlib import Path
-import os
-import csv
-
-from ultralytics.utils import LOGGER, RANK
 # ==============================================
 
 
@@ -92,7 +97,6 @@ class FocalLoss(nn.Module):
         return loss.mean(1).sum()
 
 
-
 class DFLoss(nn.Module):
     """Criterion class for computing Distribution Focal Loss (DFL)."""
 
@@ -131,7 +135,7 @@ class BboxLoss(nn.Module):
         target_scores: torch.Tensor,
         target_scores_sum: torch.Tensor,
         fg_mask: torch.Tensor,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Compute IoU and DFL losses for bounding boxes."""
         weight = target_scores.sum(-1)[fg_mask].unsqueeze(-1)
         iou = bbox_iou(pred_bboxes[fg_mask], target_bboxes[fg_mask], xywh=False, CIoU=True)
@@ -164,7 +168,7 @@ class RotatedBboxLoss(BboxLoss):
         target_scores: torch.Tensor,
         target_scores_sum: torch.Tensor,
         fg_mask: torch.Tensor,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Compute IoU and DFL losses for rotated bounding boxes."""
         weight = target_scores.sum(-1)[fg_mask].unsqueeze(-1)
         iou = probiou(pred_bboxes[fg_mask], target_bboxes[fg_mask])
@@ -200,7 +204,6 @@ class KeypointLoss(nn.Module):
         return (kpt_loss_factor.view(-1, 1) * ((1 - torch.exp(-e)) * kpt_mask)).mean()
 
 
-
 # ＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝
 class CurveLoss(nn.Module):
     def __init__(self, sigmas) -> None:
@@ -214,9 +217,9 @@ class CurveLoss(nn.Module):
 
     def forward(self, pred_kpts, gt_kpts, kpt_mask, area, obj_ids=None):
         pred_kpts = pred_kpts.float()
-        gt_kpts   = gt_kpts.float()
-        kpt_mask  = kpt_mask.float()
-        area      = area.float()
+        gt_kpts = gt_kpts.float()
+        kpt_mask = kpt_mask.float()
+        area = area.float()
 
         N, K, _ = pred_kpts.shape
 
@@ -236,8 +239,9 @@ class CurveLoss(nn.Module):
                     continue
                 sel = rows[torch.argmax(area_row[rows])]
                 keep_idx.append(sel)
-            keep_idx = (torch.stack(keep_idx)
-                        if len(keep_idx) else torch.empty(0, dtype=torch.long, device=pred_kpts.device))
+            keep_idx = (
+                torch.stack(keep_idx) if len(keep_idx) else torch.empty(0, dtype=torch.long, device=pred_kpts.device)
+            )
         else:
             keep_idx = torch.arange(N, device=pred_kpts.device)
 
@@ -246,14 +250,14 @@ class CurveLoss(nn.Module):
 
         # 只保留代表 row
         pred_kpts = pred_kpts[keep_idx]
-        gt_kpts   = gt_kpts[keep_idx]
-        kpt_mask  = kpt_mask[keep_idx]
-        area      = area[keep_idx]
+        gt_kpts = gt_kpts[keep_idx]
+        kpt_mask = kpt_mask[keep_idx]
+        area = area[keep_idx]
         M = pred_kpts.shape[0]
 
         # ---- 收集 per-curve ----
         pred_yfits, pred_thetas, pred_kappas = [], [], []
-        gt_yfits,   gt_thetas,   gt_kappas   = [], [], []
+        gt_yfits, gt_thetas, gt_kappas = [], [], []
         masks_per_obj, areas_per_obj, sigmas_per_obj = [], [], []
 
         for i in range(M):
@@ -263,8 +267,8 @@ class CurveLoss(nn.Module):
 
             xi_p = pred_kpts[i, valid, 0]
             yi_p = pred_kpts[i, valid, 1]
-            xi_g = gt_kpts[i,   valid, 0]
-            yi_g = gt_kpts[i,   valid, 1]
+            xi_g = gt_kpts[i, valid, 0]
+            yi_g = gt_kpts[i, valid, 1]
             mask_i = kpt_mask[i, valid]
 
             sigma_i = self.sigmas.to(pred_kpts.device)[valid]
@@ -272,8 +276,8 @@ class CurveLoss(nn.Module):
             order = torch.argsort(xi_p)
             xi_p, yi_p = xi_p[order], yi_p[order]
             xi_g, yi_g = xi_g[order], yi_g[order]
-            mask_i     = mask_i[order]
-            sigma_i    = sigma_i[order]
+            mask_i = mask_i[order]
+            sigma_i = sigma_i[order]
 
             if area.dim() == 2 and area.shape[1] == K:
                 area_i = area[i, valid][order]
@@ -283,9 +287,15 @@ class CurveLoss(nn.Module):
             yfit_p, th_p, kp_p = self._fit_one_curve(xi_p, yi_p)
             yfit_g, th_g, kp_g = self._fit_one_curve(xi_g, yi_g)
 
-            pred_yfits.append(yfit_p); pred_thetas.append(th_p); pred_kappas.append(kp_p)
-            gt_yfits.append(yfit_g);   gt_thetas.append(th_g);   gt_kappas.append(kp_g)
-            masks_per_obj.append(mask_i); areas_per_obj.append(area_i); sigmas_per_obj.append(sigma_i)
+            pred_yfits.append(yfit_p)
+            pred_thetas.append(th_p)
+            pred_kappas.append(kp_p)
+            gt_yfits.append(yfit_g)
+            gt_thetas.append(th_g)
+            gt_kappas.append(kp_g)
+            masks_per_obj.append(mask_i)
+            areas_per_obj.append(area_i)
+            sigmas_per_obj.append(sigma_i)
 
         num_curves = len(pred_yfits)
         if num_curves == 0:
@@ -296,19 +306,19 @@ class CurveLoss(nn.Module):
 
         # ---- 拼接 ----
         pred_yfit = torch.cat(pred_yfits, dim=0)
-        pred_theta= torch.cat(pred_thetas, dim=0)
-        pred_kappa= torch.cat(pred_kappas, dim=0)
-        gt_yfit   = torch.cat(gt_yfits,   dim=0)
-        gt_theta  = torch.cat(gt_thetas,  dim=0)
-        gt_kappa  = torch.cat(gt_kappas,  dim=0)
-        mask_cat  = torch.cat(masks_per_obj, dim=0)
-        area_cat  = torch.cat(areas_per_obj, dim=0)
+        pred_theta = torch.cat(pred_thetas, dim=0)
+        pred_kappa = torch.cat(pred_kappas, dim=0)
+        gt_yfit = torch.cat(gt_yfits, dim=0)
+        gt_theta = torch.cat(gt_thetas, dim=0)
+        gt_kappa = torch.cat(gt_kappas, dim=0)
+        mask_cat = torch.cat(masks_per_obj, dim=0)
+        area_cat = torch.cat(areas_per_obj, dim=0)
         sigma_cat = torch.cat(sigmas_per_obj, dim=0)
 
         seg_lengths = [t.numel() for t in masks_per_obj]
         weights = torch.cat(
             [torch.full((L,), 1.0 / max(1, L), device=mask_cat.device, dtype=mask_cat.dtype) for L in seg_lengths],
-            dim=0
+            dim=0,
         )
 
         eps = 1e-9
@@ -326,10 +336,13 @@ class CurveLoss(nn.Module):
             term = (1 - torch.exp(-e)) * mask_cat
             term_mean = (weights * term).mean()
 
-            calc_num += 1                               
-            if   calc_num == 1: term_mean *= 200    #100
-            elif calc_num == 2: term_mean *= 0      #200
-            elif calc_num == 3: term_mean *= 0      #100
+            calc_num += 1
+            if calc_num == 1:
+                term_mean *= 200  # 100
+            elif calc_num == 2:
+                term_mean *= 0  # 200
+            elif calc_num == 3:
+                term_mean *= 0  # 100
 
             loss += term_mean
             term_vals[name] = term_mean.detach()
@@ -342,26 +355,25 @@ class CurveLoss(nn.Module):
 
         return loss
 
-
     @torch.no_grad()
     def _fit_one_curve(self, x, y, eps=1e-12):
         m = x.numel()
         deg = min(3, m - 1)
         cols = [x**p for p in range(deg, -1, -1)]
-        A = torch.stack(cols, dim=1)     # (m, deg+1)
-        B = y.unsqueeze(1)               # (m, 1)
+        A = torch.stack(cols, dim=1)  # (m, deg+1)
+        B = y.unsqueeze(1)  # (m, 1)
 
-        coef = torch.linalg.lstsq(A.float(), B.float()).solution[:deg+1, 0].to(x.dtype)
+        coef = torch.linalg.lstsq(A.float(), B.float()).solution[: deg + 1, 0].to(x.dtype)
 
         y_fit = torch.zeros_like(y)
-        dy    = torch.zeros_like(y)
-        ddy   = torch.zeros_like(y)
+        dy = torch.zeros_like(y)
+        ddy = torch.zeros_like(y)
 
         powers = list(range(deg, -1, -1))
         for c, p in zip(coef, powers):
-            y_fit = y_fit + c * (x ** p)
+            y_fit = y_fit + c * (x**p)
             if p >= 1:
-                dy  = dy  + c * p * (x ** (p - 1))
+                dy = dy + c * p * (x ** (p - 1))
             if p >= 2:
                 ddy = ddy + c * p * (p - 2 + 1) * (x ** (p - 2))
 
@@ -370,7 +382,9 @@ class CurveLoss(nn.Module):
         kappa = torch.abs(ddy) / denom
         return y_fit, theta, kappa
 
+
 # ＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝
+
 
 class v8DetectionLoss:
     """Criterion class for computing training losses for YOLOv8 object detection."""
@@ -421,7 +435,7 @@ class v8DetectionLoss:
             # pred_dist = (pred_dist.view(b, a, c // 4, 4).softmax(2) * self.proj.type(pred_dist.dtype).view(1, 1, -1, 1)).sum(2)
         return dist2bbox(pred_dist, anchor_points, xywh=False)
 
-    def __call__(self, preds: Any, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
+    def __call__(self, preds: Any, batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
         """Calculate the sum of the loss for box, cls and dfl multiplied by batch size."""
         loss = torch.zeros(3, device=self.device)  # box, cls, dfl
         feats = preds[1] if isinstance(preds, tuple) else preds
@@ -486,7 +500,7 @@ class v8SegmentationLoss(v8DetectionLoss):
         super().__init__(model)
         self.overlap = model.args.overlap_mask
 
-    def __call__(self, preds: Any, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
+    def __call__(self, preds: Any, batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
         """Calculate and return the combined loss for detection and segmentation."""
         loss = torch.zeros(4, device=self.device)  # box, seg, cls, dfl
         feats, pred_masks, proto = preds if len(preds) == 3 else preds[1]
@@ -673,9 +687,9 @@ class v8PoseLoss(v8DetectionLoss):
         nkpt = self.kpt_shape[0]  # number of keypoints
         sigmas = torch.from_numpy(OKS_SIGMA).to(self.device) if is_pose else torch.ones(nkpt, device=self.device) / nkpt
         self.keypoint_loss = KeypointLoss(sigmas=sigmas)
-        
+
         self.curve_loss = CurveLoss(sigmas=sigmas)
-        
+
         # 新增：讓 Trainer 也能有名稱（第6個為 curve）
         self.loss_names = ("box", "pose", "kobj", "cls", "dfl", "curve")
 
@@ -692,7 +706,6 @@ class v8PoseLoss(v8DetectionLoss):
         self.csv_path = self.save_dir / "results_curve.csv"
         self._csv_step = 0
         self._ensure_csv_header()
-    
 
     def __call__(self, preds, batch):
         """Calculate the total loss and detach it."""
@@ -748,19 +761,19 @@ class v8PoseLoss(v8DetectionLoss):
             keypoints[..., 0] *= imgsz[1]
             keypoints[..., 1] *= imgsz[0]
 
-#             loss[1], loss[2] = self.calculate_keypoints_loss(
-#                 fg_mask, target_gt_idx, keypoints, batch_idx, stride_tensor, target_bboxes, pred_kpts
-#             )
+            #             loss[1], loss[2] = self.calculate_keypoints_loss(
+            #                 fg_mask, target_gt_idx, keypoints, batch_idx, stride_tensor, target_bboxes, pred_kpts
+            #             )
             loss[1], loss[2], loss[5] = self.calculate_keypoints_loss(
                 fg_mask, target_gt_idx, keypoints, batch_idx, stride_tensor, target_bboxes, pred_kpts
             )
 
-#         print(f"box loss = {loss[0]}")
-#         print(f"pose loss = {loss[1]}")
-#         print(f"kobj loss = {loss[2]}")
-#         print(f"cls loss = {loss[3]}")
-#         print(f"dfl loss = {loss[4]}")
-#         print(f"curve loss = {loss[5]}")
+        #         print(f"box loss = {loss[0]}")
+        #         print(f"pose loss = {loss[1]}")
+        #         print(f"kobj loss = {loss[2]}")
+        #         print(f"cls loss = {loss[3]}")
+        #         print(f"dfl loss = {loss[4]}")
+        #         print(f"curve loss = {loss[5]}")
 
         loss[0] *= self.hyp.box  # box gain
         loss[1] *= self.hyp.pose  # pose gain
@@ -768,13 +781,11 @@ class v8PoseLoss(v8DetectionLoss):
         loss[3] *= self.hyp.cls  # cls gain
         loss[4] *= self.hyp.dfl  # dfl gain
         loss[5] *= 1.0
-        
-        
+
         # 1) 印到 Ultralytics 日誌
         # self._log_curve_to_console(loss[5])
         # 2) 寫入 csv
         self._append_curve_to_csv(loss[5])
-        
 
         return loss.sum() * batch_size, loss.detach()  # loss(box, cls, dfl)
 
@@ -848,25 +859,26 @@ class v8PoseLoss(v8DetectionLoss):
             area = xyxy2xywh(target_bboxes[masks])[:, 2:].prod(1, keepdim=True)
             pred_kpt = pred_kpts[masks]
             kpt_mask = gt_kpt[..., 2] != 0 if gt_kpt.shape[-1] == 3 else torch.full_like(gt_kpt[..., 0], True)
-            
+
             kpts_loss = self.keypoint_loss(pred_kpt, gt_kpt, kpt_mask, area)  # pose loss
-            
-# ＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝
+
+            # ＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝
             # 加入 CurveLoss
 
             obj_ids = target_gt_idx[masks]  # (num_pos,)
             curve_loss = self.curve_loss(pred_kpt[..., :2], gt_kpt[..., :2], kpt_mask, area, obj_ids)
-# ＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝
+            # ＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝＝
 
             if pred_kpt.shape[-1] == 3:
                 kpts_obj_loss = self.bce_pose(pred_kpt[..., 2], kpt_mask.float())  # keypoint obj loss
 
-#         return kpts_loss, kpts_obj_loss
+        #         return kpts_loss, kpts_obj_loss
         return kpts_loss, kpts_obj_loss, curve_loss
-# ======================================================================================================
+
+    # ======================================================================================================
 
     def _ensure_csv_header(self):
-        """若 CSV 不存在或為空，寫入表頭。"""
+        """若 CSV 不存在或為空，寫入表頭。."""
         if RANK not in (0, -1):
             return
         needs_header = True
@@ -878,7 +890,7 @@ class v8PoseLoss(v8DetectionLoss):
                 writer.writerow(["iter", "curve_total_loss", "y_curve", "theta", "kappa", "calculate_curve_number"])
 
     def _log_curve_to_console(self, curve_loss_tensor):
-        """用 Ultralytics 的 LOGGER 印出曲線總 loss 與三子項。"""
+        """用 Ultralytics 的 LOGGER 印出曲線總 loss 與三子項。."""
         if RANK not in (0, -1):
             return
         t = self.curve_loss.last_terms
@@ -889,7 +901,7 @@ class v8PoseLoss(v8DetectionLoss):
         )
 
     def _append_curve_to_csv(self, curve_loss_tensor):
-        """把本次 iteration 的值追加寫入 results_curve.csv。"""
+        """把本次 iteration 的值追加寫入 results_curve.csv。."""
         if RANK not in (0, -1):
             return
         self._csv_step += 1
@@ -906,12 +918,14 @@ class v8PoseLoss(v8DetectionLoss):
             writer = csv.writer(f)
             writer.writerow(row)
 
+
 # ======================================================================================================
+
 
 class v8ClassificationLoss:
     """Criterion class for computing training losses for classification."""
 
-    def __call__(self, preds: Any, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
+    def __call__(self, preds: Any, batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
         """Compute the classification loss between predictions and true labels."""
         preds = preds[1] if isinstance(preds, (list, tuple)) else preds
         loss = F.cross_entropy(preds, batch["cls"], reduction="mean")
@@ -944,7 +958,7 @@ class v8OBBLoss(v8DetectionLoss):
                     out[j, :n] = torch.cat([targets[matches, 1:2], bboxes], dim=-1)
         return out
 
-    def __call__(self, preds: Any, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
+    def __call__(self, preds: Any, batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
         """Calculate and return the loss for oriented bounding box detection."""
         loss = torch.zeros(3, device=self.device)  # box, cls, dfl
         feats, pred_angle = preds if isinstance(preds[0], list) else preds[1]
@@ -1044,7 +1058,7 @@ class E2EDetectLoss:
         self.one2many = v8DetectionLoss(model, tal_topk=10)
         self.one2one = v8DetectionLoss(model, tal_topk=1)
 
-    def __call__(self, preds: Any, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
+    def __call__(self, preds: Any, batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
         """Calculate the sum of the loss for box, cls and dfl multiplied by batch size."""
         preds = preds[1] if isinstance(preds, tuple) else preds
         one2many = preds["one2many"]
@@ -1065,7 +1079,7 @@ class TVPDetectLoss:
         self.ori_no = self.vp_criterion.no
         self.ori_reg_max = self.vp_criterion.reg_max
 
-    def __call__(self, preds: Any, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
+    def __call__(self, preds: Any, batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
         """Calculate the loss for text-visual prompt detection."""
         feats = preds[1] if isinstance(preds, tuple) else preds
         assert self.ori_reg_max == self.vp_criterion.reg_max  # TODO: remove it
@@ -1079,7 +1093,7 @@ class TVPDetectLoss:
         box_loss = vp_loss[0][1]
         return box_loss, vp_loss[1]
 
-    def _get_vp_features(self, feats: List[torch.Tensor]) -> List[torch.Tensor]:
+    def _get_vp_features(self, feats: list[torch.Tensor]) -> list[torch.Tensor]:
         """Extract visual-prompt features from the model output."""
         vnc = feats[0].shape[1] - self.ori_reg_max * 4 - self.ori_nc
 
@@ -1101,7 +1115,7 @@ class TVPSegmentLoss(TVPDetectLoss):
         super().__init__(model)
         self.vp_criterion = v8SegmentationLoss(model)
 
-    def __call__(self, preds: Any, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
+    def __call__(self, preds: Any, batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
         """Calculate the loss for text-visual prompt segmentation."""
         feats, pred_masks, proto = preds if len(preds) == 3 else preds[1]
         assert self.ori_reg_max == self.vp_criterion.reg_max  # TODO: remove it
