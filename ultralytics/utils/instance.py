@@ -3,11 +3,19 @@
 from collections import abc
 from itertools import repeat
 from numbers import Number
-from typing import List, Union
+from typing import Union
 
 import numpy as np
 
-from .ops import ltwh2xywh, ltwh2xyxy, resample_segments, xywh2ltwh, xywh2xyxy, xyxy2ltwh, xyxy2xywh
+from .ops import (
+    ltwh2xywh,
+    ltwh2xyxy,
+    resample_segments,
+    xywh2ltwh,
+    xywh2xyxy,
+    xyxy2ltwh,
+    xyxy2xywh,
+)
 
 
 def _ntuple(n):
@@ -140,7 +148,7 @@ class Bboxes:
         return len(self.bboxes)
 
     @classmethod
-    def concatenate(cls, boxes_list: List["Bboxes"], axis: int = 0) -> "Bboxes":
+    def concatenate(cls, boxes_list: list["Bboxes"], axis: int = 0) -> "Bboxes":
         """
         Concatenate a list of Bboxes objects into a single Bboxes object.
 
@@ -452,7 +460,7 @@ class Instances:
         return len(self.bboxes)
 
     @classmethod
-    def concatenate(cls, instances_list: List["Instances"], axis=0) -> "Instances":
+    def concatenate(cls, instances_list: list["Instances"], axis=0) -> "Instances":
         """
         Concatenate a list of Instances objects into a single Instances object.
 

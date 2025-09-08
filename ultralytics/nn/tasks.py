@@ -18,6 +18,7 @@ from ultralytics.nn.modules import (
     C2PSA,
     C3,
     C3TR,
+    CBAM,
     ELAN1,
     OBB,
     PSA,
@@ -58,6 +59,7 @@ from ultralytics.nn.modules import (
     RepC3,
     RepConv,
     RepNCSPELAN4,
+    RepVGGBlock,
     RepVGGDW,
     ResNetLayer,
     RTDETRDecoder,
@@ -68,10 +70,15 @@ from ultralytics.nn.modules import (
     YOLOEDetect,
     YOLOESegment,
     v10Detect,
-    RepVGGBlock,
-    CBAM,
 )
-from ultralytics.utils import DEFAULT_CFG_DICT, DEFAULT_CFG_KEYS, LOGGER, YAML, colorstr, emojis
+from ultralytics.utils import (
+    DEFAULT_CFG_DICT,
+    DEFAULT_CFG_KEYS,
+    LOGGER,
+    YAML,
+    colorstr,
+    emojis,
+)
 from ultralytics.utils.checks import check_requirements, check_suffix, check_yaml
 from ultralytics.utils.loss import (
     E2EDetectLoss,
@@ -1700,7 +1707,7 @@ def parse_model(d, ch, verbose=True):
                 legacy = False
                 if scale in "lx":  # for L/X sizes
                     args.extend((True, 1.2))
-            
+
             if m is C2fCIB:
                 legacy = False
         elif m is AIFI:
@@ -1732,14 +1739,9 @@ def parse_model(d, ch, verbose=True):
                 args[2] = make_divisible(min(args[2], max_channels) * width, 8)
             if m in {Detect, YOLOEDetect, Segment, YOLOESegment, Pose, OBB}:
                 m.legacy = legacy
-                
+
         elif m is CBAM:
-            """
-            ch[f]:上一层的
-            args[0]:第0个参数
-            c1:输入通道数
-            c2:输出通道数
-            """
+            """Ch[f]:上一层的 args[0]:第0个参数 c1:输入通道数 c2:输出通道数."""
             c1, c2 = ch[f], args[0]
             # print("ch[f]:",ch[f])
             # print("args[0]:",args[0])
@@ -1748,7 +1750,7 @@ def parse_model(d, ch, verbose=True):
             # print("c2:",c2)
             if c2 != nc:  # if c2 not equal to number of classes (i.e. for Classify() output)
                 c2 = make_divisible(c2 * width, 8)
-            args = [c1,*args[1:]]
+            args = [c1, *args[1:]]
 
         elif m is RTDETRDecoder:  # special case, channels arg must be passed in index 1
             args.insert(1, [ch[x] for x in f])
