@@ -70,6 +70,9 @@ from ultralytics.nn.modules import (
     v10Detect,
     RepVGGBlock,
     CBAM,
+    ConformableConv2d,
+    ConformableRepVGGBlock,
+    ConformableConv,
 )
 from ultralytics.utils import DEFAULT_CFG_DICT, DEFAULT_CFG_KEYS, LOGGER, YAML, colorstr, emojis
 from ultralytics.utils.checks import check_requirements, check_suffix, check_yaml
@@ -1612,6 +1615,9 @@ def parse_model(d, ch, verbose=True):
     layers, save, c2 = [], [], ch[-1]  # layers, savelist, ch out
     base_modules = frozenset(
         {
+            ConformableConv2d,
+            ConformableConv,
+            ConformableRepVGGBlock,
             Classify,
             Conv,
             ConvTranspose,

@@ -696,7 +696,7 @@ class v8PoseLoss(v8DetectionLoss):
 
     def __call__(self, preds, batch):
         """Calculate the total loss and detach it."""
-        loss = torch.zeros(6, device=self.device)  # box, cls, dfl, kpt_location, kpt_visibility
+        loss = torch.zeros(5, device=self.device)  # box, cls, dfl, kpt_location, kpt_visibility
         feats, pred_kpts = preds if isinstance(preds[0], list) else preds[1]
         pred_distri, pred_scores = torch.cat([xi.view(feats[0].shape[0], self.no, -1) for xi in feats], 2).split(
             (self.reg_max * 4, self.nc), 1
@@ -748,12 +748,12 @@ class v8PoseLoss(v8DetectionLoss):
             keypoints[..., 0] *= imgsz[1]
             keypoints[..., 1] *= imgsz[0]
 
-#             loss[1], loss[2] = self.calculate_keypoints_loss(
-#                 fg_mask, target_gt_idx, keypoints, batch_idx, stride_tensor, target_bboxes, pred_kpts
-#             )
-            loss[1], loss[2], loss[5] = self.calculate_keypoints_loss(
+            loss[1], loss[2] = self.calculate_keypoints_loss(
                 fg_mask, target_gt_idx, keypoints, batch_idx, stride_tensor, target_bboxes, pred_kpts
             )
+#             loss[1], loss[2], loss[5] = self.calculate_keypoints_loss(
+#                 fg_mask, target_gt_idx, keypoints, batch_idx, stride_tensor, target_bboxes, pred_kpts
+#             )
 
 #         print(f"box loss = {loss[0]}")
 #         print(f"pose loss = {loss[1]}")
@@ -767,13 +767,13 @@ class v8PoseLoss(v8DetectionLoss):
         loss[2] *= self.hyp.kobj  # kobj gain
         loss[3] *= self.hyp.cls  # cls gain
         loss[4] *= self.hyp.dfl  # dfl gain
-        loss[5] *= 1.0
+#         loss[5] *= 1.0
         
         
         # 1) 印到 Ultralytics 日誌
         # self._log_curve_to_console(loss[5])
         # 2) 寫入 csv
-        self._append_curve_to_csv(loss[5])
+        self._append_curve_to_csv(loss[4])
         
 
         return loss.sum() * batch_size, loss.detach()  # loss(box, cls, dfl)
@@ -861,8 +861,8 @@ class v8PoseLoss(v8DetectionLoss):
             if pred_kpt.shape[-1] == 3:
                 kpts_obj_loss = self.bce_pose(pred_kpt[..., 2], kpt_mask.float())  # keypoint obj loss
 
-#         return kpts_loss, kpts_obj_loss
-        return kpts_loss, kpts_obj_loss, curve_loss
+        return kpts_loss, kpts_obj_loss
+#         return kpts_loss, kpts_obj_loss, curve_loss
 # ======================================================================================================
 
     def _ensure_csv_header(self):

@@ -60,6 +60,9 @@ from .block import (
     SCDown,
     TorchVision,
     RepVGGBlock,
+    ConformableConv2d,
+    ConformableRepVGGBlock,
+    ConformableConv,
 )
 from .conv import (
     CBAM,
@@ -181,4 +184,7 @@ __all__ = (
     "Index",
     "A2C2f",
     "RepVGGBlock",
+    'ConformableConv2d',
+    'ConformableRepVGGBlock',
+    'ConformableConv',
 )

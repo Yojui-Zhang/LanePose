@@ -428,6 +428,10 @@ def get_flops(model, imgsz=640):
 
     try:
         model = de_parallel(model)
+        # thop profiling can segfault with custom deformable conv implementations on some torch/torchvision builds.
+        # Skip FLOPs computation for these models to keep training stable.
+        if any(m.__class__.__name__ == "ConformableConv2d" for m in model.modules()):
+            return 0.0
         p = next(model.parameters())
         if not isinstance(imgsz, list):
             imgsz = [imgsz, imgsz]  # expand if int/float

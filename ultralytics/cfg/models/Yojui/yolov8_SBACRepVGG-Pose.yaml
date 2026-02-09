@@ -1,0 +1,61 @@
+# Ultralytics YOLO 🚀, AGPL-3.0 license
+# YOLOv8 object detection model with P2-P5 outputs. For Usage examples see https://docs.ultralytics.com/tasks/detect
+
+# Parameters
+nc: 7  # number of classes
+kpt_shape: [18, 3]
+scales: # model compound scaling constants, i.e. 'model=yolov8n.yaml' will call yolov8.yaml with scale 'n'
+  # [depth, width, max_channels]
+  
+  n: [0.33, 0.25, 1024]
+  s: [0.33, 0.50, 1024]  
+  m: [0.67, 0.75, 768]   
+  l: [1.00, 1.00, 512]   
+  x: [1.00, 1.25, 512]
+
+# YOLOv8.0 backbone
+backbone:
+  # [from, repeats, module, args]
+  # args for ConformableRepVGGBlock: [c2, kernel_size, stride]
+  - [-1, 1, Conv, [64, 3, 2]]                     # 0-P1/2
+  
+  - [-1, 1, ConformableConv, [128, 3, 2]]         # 1-P2/4
+  - [-1, 3, ConformableRepVGGBlock, [128, 3, 1]]  # 2 (Fixed: k=3)
+  
+  - [-1, 1, ConformableConv, [256, 3, 2]]         # 3-P3/8
+  - [-1, 6, ConformableRepVGGBlock, [256, 3, 1]]  # 4
+  - [-1, 1, CBAM, [256]]                          # 5
+  
+  - [-1, 1, ConformableConv, [512, 3, 2]]         # 6-P4/16
+  - [-1, 6, ConformableRepVGGBlock, [512, 3, 1]]  # 7
+  - [-1, 1, CBAM, [512]]                          # 8
+  
+  - [-1, 1, ConformableConv, [1024, 3, 2]]        # 9-P5/32
+  - [-1, 3, ConformableRepVGGBlock, [1024, 3, 1]] # 10
+  - [-1, 1, CBAM, [1024]]                         # 11
+  - [-1, 1, SPPF, [1024, 5]]                      # 12
+
+head:
+  # --- Top-down path (FPN) ---
+  - [-1, 1, nn.Upsample, [None, 2, 'nearest']]    # 13
+  - [[-1, 8], 1, Concat, [1]]                     # 14 cat backbone P4
+  - [-1, 3, ConformableRepVGGBlock, [512, 3, 1]]  # 15
+
+  - [-1, 1, nn.Upsample, [None, 2, 'nearest']]    # 16
+  - [[-1, 5], 1, Concat, [1]]                     # 17 cat backbone P3
+  - [-1, 3, ConformableRepVGGBlock, [256, 3, 1]]  # 18 (Output P3)
+
+  # --- Bottom-up path (PAN) ---
+  - [-1, 1, ConformableConv, [256, 3, 2]]         # 19 (Downsample)
+  - [[-1, 15], 1, Concat, [1]]                    # 20 cat P4
+  - [-1, 3, ConformableRepVGGBlock, [512, 3, 1]]  # 21 (Output P4)
+
+  - [-1, 1, ConformableConv, [512, 3, 2]]         # 22 (Downsample to P5)
+  - [[-1, 12], 1, Concat, [1]]                    # 23 cat P5
+  - [-1, 3, ConformableRepVGGBlock, [1024, 3, 1]] # 24 (Output P5)
+
+  # Detect / Pose
+  # Inputs must be [P3, P4, P5] -> [Layer 18, Layer 21, Layer 24]
+  - [[18, 21, 24], 1, Pose, [nc, kpt_shape]]      # 25
+
+

@@ -648,7 +648,8 @@ class CBAM(nn.Module):
         Returns:
             (torch.Tensor): Attended output tensor.
         """
-        return self.spatial_attention(self.channel_attention(x))
+#         return self.spatial_attention(self.channel_attention(x))
+        return self.spatial_attention(x)
 
 
 class Concat(nn.Module):

@@ -1,11 +1,14 @@
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
 """Block modules."""
 
-from typing import List, Optional, Tuple
-
+from typing import List, Optional, Tuple, Union
+import numpy as np
+import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+from torchvision.ops import deform_conv2d
 
 from ultralytics.utils.torch_utils import fuse_conv_and_bn
 
@@ -53,6 +56,9 @@ __all__ = (
     "SCDown",
     "TorchVision",
     "RepVGGBlock",
+    'ConformableConv2d',
+    'ConformableRepVGGBlock',
+    'ConformableConv',
 )
 
 # ===================================================================================================================
@@ -183,6 +189,432 @@ class RepVGGBlock(nn.Module):
         else:
             id_out = self.rbr_identity(inputs)
         return self.nonlinearity(self.se(self.rbr_dense(inputs) + self.rbr_1x1(inputs) + id_out))
+
+
+# ===================================================================================================================
+
+class TopologicalPosteriorGenerator(nn.Module):
+    """
+    Topological Posterior Generator (TPG).
+    
+    Extracts structural boundary priors using fixed geometric kernels (Sobel)
+    and re-weights them via a lightweight channel attention mechanism.
+    
+    Refactored for Stability:
+    - Removes unsafe (B*C) reshaping which caused Segfaults on large batches.
+    - Uses grouped convolution for depthwise edge detection.
+    - Ensures AMP compatibility for fixed buffers.
+    """
+    
+    def __init__(self, in_channels: int, reduction_ratio: int = 4):
+        super().__init__()
+        self.in_channels = in_channels
+        
+        # 1. Fixed Geometric Priors (Sobel)
+        # Shape: (1, 1, 3, 3) - specific for broadcasting later
+        sobel_x = torch.tensor([[-1., 0., 1.], 
+                                [-2., 0., 2.], 
+                                [-1., 0., 1.]]).view(1, 1, 3, 3)
+        sobel_y = torch.tensor([[-1., -2., -1.], 
+                                [0., 0., 0.], 
+                                [1., 2., 1.]]).view(1, 1, 3, 3)
+        
+        # Register as non-persistent buffers (state_dict save=False usually, 
+        # but here we keep them persistent to ensure they load correctly on device)
+        self.register_buffer('sobel_x', sobel_x, persistent=True)
+        self.register_buffer('sobel_y', sobel_y, persistent=True)
+        
+        # 2. Channel Attention
+        # Squeeze-and-Excitation style re-weighting of edge features
+        reduced_channels = max(1, in_channels // reduction_ratio)
+        self.attention = nn.Sequential(
+            nn.AdaptiveAvgPool2d(1),
+            nn.Conv2d(in_channels, reduced_channels, 1, bias=False),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(reduced_channels, in_channels, 1, bias=False),
+            nn.Sigmoid()
+        )
+        
+        # 3. Feature Fusion
+        # Fuses raw semantic features with enhanced edge features
+        self.fusion = nn.Conv2d(in_channels * 2, in_channels, kernel_size=1, bias=False)
+        self.bn = nn.BatchNorm2d(in_channels)
+        self.act = nn.SiLU(inplace=True)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Args:
+            x: Input tensor [B, C, H, W]
+        Returns:
+            Refined features [B, C, H, W]
+        """
+        b, c, h, w = x.shape
+        
+        # --- 1. Structural Extraction (Depthwise Sobel) ---
+        # CRITICAL FIX: Avoid x.view(b*c, 1, h, w). 
+        # Instead, expand kernels to (C, 1, 3, 3) and use groups=C.
+        
+        # Ensure kernels match input dtype (essential for AMP)
+        curr_sobel_x = self.sobel_x.type_as(x).expand(c, 1, 3, 3)
+        curr_sobel_y = self.sobel_y.type_as(x).expand(c, 1, 3, 3)
+        
+        # Apply padding=1 to maintain resolution
+        edge_x = F.conv2d(x, curr_sobel_x, padding=1, groups=c)
+        edge_y = F.conv2d(x, curr_sobel_y, padding=1, groups=c)
+        
+        # Magnitude calculation
+        edge_magnitude = torch.sqrt(edge_x.pow(2) + edge_y.pow(2) + 1e-6)
+        
+        # --- 2. Topology Attention ---
+        # Weigh the importance of edges per channel
+        attn_weights = self.attention(edge_magnitude)
+        refined_edges = edge_magnitude * attn_weights
+        
+        # --- 3. Fusion ---
+        combined = torch.cat([x, refined_edges], dim=1)
+        out = self.fusion(combined)
+        out = self.bn(out)
+        out = self.act(out)
+        
+        return out
+
+class ConformableAdaptor(nn.Module):
+    """
+    Conformable Adaptor.
+    
+    Generates learned offsets and modulation masks for Deformable Convolution.
+    Ensures stride alignment to match the target convolution's resolution.
+    """
+    
+    def __init__(self, in_channels: int, kernel_size: int = 3, stride: int = 1):
+        super().__init__()
+        self.kernel_size = kernel_size
+        self.stride = stride
+        
+        # Output layout for DeformConv2d:
+        # Offsets: 2 * k * k (x, y coordinates)
+        # Mask: k * k (modulation scalar)
+        self.num_offsets = 2 * kernel_size * kernel_size
+        self.num_masks = kernel_size * kernel_size
+        
+        # Projector: Maps TPG features to deformation parameters
+        # Must respect the stride of the main convolution
+        self.projector = nn.Conv2d(
+            in_channels,
+            self.num_offsets + self.num_masks,
+            kernel_size=3,
+            padding=1,
+            stride=stride,
+            bias=True
+        )
+        
+        # Initialization Strategy:
+        # Initialize offsets to 0 (identity deformation) and bias to 0.
+        # This ensures the model starts as a standard Conv2d and learns deformation gradually.
+        nn.init.constant_(self.projector.weight, 0)
+        nn.init.constant_(self.projector.bias, 0)
+
+    def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        out = self.projector(x)
+        
+        # Split output into offsets and mask
+        # chunk is safer than manual slicing if dimensions vary
+        offsets, mask_raw = torch.split(out, [self.num_offsets, self.num_masks], dim=1)
+        
+        # Mask must be in [0, 1]
+        mask = torch.sigmoid(mask_raw)
+        
+        return offsets, mask
+
+def autopad(k: Union[int, List[int]], p: Optional[Union[int, List[int]]] = None, d: int = 1) -> Union[int, List[int]]:
+    """
+    Auto-padding calculator.
+    Returns padding value to ensure output size matches input size (assuming stride=1).
+    """
+    if d > 1:
+        # Calculate actual kernel extent with dilation
+        k = d * (k - 1) + 1 if isinstance(k, int) else [d * (x - 1) + 1 for x in k]
+    if p is None:
+        p = k // 2 if isinstance(k, int) else [x // 2 for x in k]
+    return p
+
+class ConformableConv2d(nn.Module):
+    """
+    Conformable Convolution 2D.
+    
+    Integrates Topological Posterior Generator (TPG) and Deformable Convolution.
+    
+    Attributes:
+        tpg: Generates boundary-aware features.
+        adaptor: Predicts sampling offsets based on TPG features.
+        weight: The learnable convolution weights.
+    """
+    
+    def __init__(self, 
+                 c1: int, 
+                 c2: int, 
+                 k: int = 3, 
+                 s: int = 1, 
+                 p: Optional[int] = None, 
+                 g: int = 1, 
+                 d: int = 1, 
+                 act: bool = True):
+        super().__init__()
+        
+        self.c1 = c1
+        self.c2 = c2
+        self.k = k
+        self.s = s
+        self.p = autopad(k, p, d)
+        self.d = d
+        self.g = g
+        
+        # 1. Topological & Adaptive Components
+        self.tpg = TopologicalPosteriorGenerator(c1)
+        self.adaptor = ConformableAdaptor(c1, kernel_size=k, stride=s)
+        
+        # 2. Convolution Parameters
+        # Note: deform_conv2d expects weight shape [out_channels, in_channels // groups, k, k]
+        self.weight = nn.Parameter(
+            torch.empty(c2, c1 // g, k, k)
+        )
+        self.bias = nn.Parameter(torch.empty(c2))
+        
+        # 3. Norm & Act
+        self.bn = nn.BatchNorm2d(c2)
+        self.act = nn.SiLU(inplace=True) if act else nn.Identity()
+        
+        self.reset_parameters()
+
+    def reset_parameters(self):
+        """Kaiming Uniform initialization for weights, Uniform for bias."""
+        nn.init.kaiming_uniform_(self.weight, a=math.sqrt(5))
+        if self.bias is not None:
+            fan_in, _ = nn.init._calculate_fan_in_and_fan_out(self.weight)
+            bound = 1 / math.sqrt(fan_in) if fan_in > 0 else 0
+            nn.init.uniform_(self.bias, -bound, bound)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # 1. Enhance Features with Topology
+        tpg_features = self.tpg(x)
+        
+        # 2. Predict Offsets & Mask
+        offsets, mask = self.adaptor(tpg_features)
+        
+        # 3. Deformable Convolution
+        # Some torch/torchvision builds are unstable with half-precision deform_conv2d on CUDA.
+        # Use FP32 for this op under AMP, then cast back to preserve the surrounding mixed-precision flow.
+        if x.is_cuda and x.dtype in (torch.float16, torch.bfloat16):
+            x_conv = deform_conv2d(
+                input=x.float(),
+                offset=offsets.float(),
+                weight=self.weight.float(),
+                bias=self.bias.float() if self.bias is not None else None,
+                stride=self.s,
+                padding=self.p,
+                dilation=self.d,
+                mask=mask.float(),
+            ).to(dtype=x.dtype)
+        else:
+            # Strict argument passing to avoid ambiguity
+            x_conv = deform_conv2d(
+                input=x,
+                offset=offsets,
+                weight=self.weight,
+                bias=self.bias,
+                stride=self.s,
+                padding=self.p,
+                dilation=self.d,
+                mask=mask
+            )
+        
+        # 4. BN + Act
+        return self.act(self.bn(x_conv))
+
+# ===================================================================================================================
+
+class ConformableConv(ConformableConv2d):
+    """
+    Conformable Depthwise Convolution.
+    Enforces group structure for depthwise separability.
+    """
+    def __init__(self, c1: int, c2: int, k: int = 3, s: int = 1, d: int = 1, act: bool = True):
+        # Calculate Groups: GCD ensures we don't violate group divisibility rules
+        g = math.gcd(c1, c2)
+        super().__init__(c1, c2, k, s, p=None, g=g, d=d, act=act)
+
+class SEBlock_SBAC(nn.Module):
+    """
+    Squeeze-and-Excitation Block.
+    Enhanced with type hinting and removed deprecated functional calls where appropriate.
+    """
+    def __init__(self, input_channels: int, internal_neurons: int):
+        super().__init__()
+        self.input_channels = input_channels
+        self.down = nn.Conv2d(
+            in_channels=input_channels, out_channels=internal_neurons, 
+            kernel_size=1, stride=1, bias=True
+        )
+        self.up = nn.Conv2d(
+            in_channels=internal_neurons, out_channels=input_channels, 
+            kernel_size=1, stride=1, bias=True
+        )
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        b, c, _, _ = inputs.size()
+        # Global Average Pooling
+        x = F.adaptive_avg_pool2d(inputs, 1)
+        x = self.down(x)
+        x = F.relu(x, inplace=True)
+        x = self.up(x)
+        x = torch.sigmoid(x)
+        x = x.view(b, c, 1, 1)
+        return inputs * x
+
+def conv_bn_SBAC(in_channels, out_channels, kernel_size, stride, padding, groups=1):
+    """Helper for standard Conv-BN block."""
+    return nn.Sequential(
+        nn.Conv2d(in_channels, out_channels, kernel_size, stride, padding, groups=groups, bias=False),
+        nn.BatchNorm2d(out_channels)
+    )
+
+class ConformableRepVGGBlock(nn.Module):
+    """
+    Conformable RepVGG Block.
+    
+    Architecture:
+        Branch 1: ConformableConv (Dynamic, 3x3)
+        Branch 2: Conv (Static, 1x1)
+        Branch 3: Identity (if dims match)
+        
+    DEPLOYMENT NOTE:
+        Unlike standard RepVGG, we CANNOT structurally fuse the 1x1 and Identity 
+        branches into the Conformable branch because the Conformable branch uses 
+        dynamic spatial offsets.
+        
+        'switch_to_deploy' performs LOCAL fusion (BN into Conv) for each branch 
+        to reduce overhead, but maintains the multi-branch structure.
+    """
+
+    def __init__(self, 
+                 in_channels: int, 
+                 out_channels: int, 
+                 kernel_size: int = 3,
+                 stride: int = 1, 
+                 padding: int = 1, 
+                 dilation: int = 1, 
+                 groups: int = 1, 
+                 deploy: bool = False):
+        super().__init__()
+        
+        self.deploy = deploy
+        self.groups = groups
+        self.in_channels = in_channels
+        self.out_channels = out_channels
+        
+        # Activation is shared
+        self.nonlinearity = nn.SiLU(inplace=True)
+        
+        # --- Define Branches ---
+        
+        # 1. Main Branch (Conformable)
+        # Note: We disable Act here because we act after summation
+        self.rbr_conformable = ConformableConv2d(
+            in_channels, out_channels, kernel_size, stride, 
+            p=padding, g=groups, d=dilation, act=False
+        )
+
+        if deploy:
+            self.rbr_1x1 = None
+            self.rbr_identity = None
+        else:
+            # 2. 1x1 Branch
+            self.rbr_1x1 = nn.Sequential(
+                nn.Conv2d(in_channels, out_channels, kernel_size=1, stride=stride, 
+                          groups=groups, bias=False),
+                nn.BatchNorm2d(out_channels)
+            )
+            
+            # 3. Identity Branch
+            if out_channels == in_channels and stride == 1:
+                self.rbr_identity = nn.BatchNorm2d(in_channels)
+            else:
+                self.rbr_identity = None
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        # 1. Conformable Path
+        x_conform = self.rbr_conformable(inputs)
+        
+        if self.deploy:
+            # In deploy mode, rbr_conformable handles the heavy lifting.
+            # If we kept other branches (fused), add them here.
+            # (See switch_to_deploy logic)
+            return self.nonlinearity(x_conform)
+
+        # 2. 1x1 Path
+        x_1x1 = self.rbr_1x1(inputs)
+        
+        # 3. Identity Path
+        if self.rbr_identity is None:
+            id_out = 0
+        else:
+            id_out = self.rbr_identity(inputs)
+            
+        return self.nonlinearity(x_conform + x_1x1 + id_out)
+
+    def switch_to_deploy(self):
+        """
+        Optimizes the block for inference by fusing BN into Conv layers LOCALLY.
+        """
+        if self.deploy:
+            return
+        
+        # 1. Fuse BN inside the Conformable Branch
+        # We manually fuse the BN of the ConformableConv2d into its weights
+        # (This requires accessing the internals of ConformableConv2d)
+        k, b = self._fuse_bn(self.rbr_conformable.weight, self.rbr_conformable.bn)
+        self.rbr_conformable.weight.data = k
+        self.rbr_conformable.bias.data = b
+        self.rbr_conformable.bn = nn.Identity() # Remove BN
+        
+        # 2. Warning regarding 1x1 fusion
+        # Since we can't mathematically fuse 1x1 into Deformable, we have two choices:
+        # A) Drop 1x1 and Identity (Performance boost, slight accuracy drop) -> RepVGG style
+        # B) Keep them as separate fused convolutions (Accuracy preserved, slower)
+        # 
+        # Current implementation: We will assume this is a "Heavy" block and 
+        # we actually drop the auxiliary branches to enforce RepVGG speed benefits,
+        # assuming the Conformable branch learned the majority of the structure.
+        
+        print(f"[ConformableRepVGG] Switching to deploy. Auxiliary branches (1x1, Identity) dropped for speed.")
+        self.rbr_1x1 = None
+        self.rbr_identity = None
+        
+        self.deploy = True
+
+    def _fuse_bn(self, conv_w, bn_layer):
+        """
+        Standard Conv+BN fusion logic.
+        """
+        w = conv_w
+        mean = bn_layer.running_mean
+        var_sqrt = torch.sqrt(bn_layer.running_var + bn_layer.eps)
+        beta = bn_layer.bias
+        gamma = bn_layer.weight
+        
+        if beta is None:
+            beta = torch.zeros_like(mean)
+            
+        # Reshape for broadcasting
+        if len(w.shape) == 4: # Conv2d
+            scale = gamma / var_sqrt
+            scale = scale.view(-1, 1, 1, 1)
+            space = beta - mean * gamma / var_sqrt
+        else:
+            raise NotImplementedError("Only Conv2d fusion supported")
+            
+        return w * scale, space
+
 
 # ===================================================================================================================
 
