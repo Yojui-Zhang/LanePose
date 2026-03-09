@@ -1,36 +1,35 @@
 import os
-import torch
 
 from ultralytics import YOLO
 
-# model = YOLO('./ultralytics/cfg/models/Yojui/yolov8_Rep-Pose.yaml') 
-model = YOLO('./ultralytics/cfg/models/Yojui/yolov8_SBACRepVGG-Pose.yaml') 
+# model = YOLO('./ultralytics/cfg/models/Yojui/yolov8_Rep-Pose.yaml')
+model = YOLO("./ultralytics/cfg/models/Yojui/yolov8_SBACRepVGG-Pose.yaml")
 
 # Reduce CUDA memory fragmentation risk.
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
-results = model.train(data='./dataset/lanepose-carkeypoint.yaml', 
-                      epochs=200,
-                      batch=64, 
-                    #   imgsz=(512, 288), 
-                      imgsz=(640, 640), 
-                      # Use first CUDA device when available; fallback to CPU.
-                      device=1,
-                      amp=True,
-                      workers=4,
-#                       patience=0,
-#                       --------------                      
-#                       hsv_h = 0.0,
-#                       hsv_s = 0.0,
-#                       hsv_v = 0.0,
-#                       translate = 0.0,
-#                       scale = 0.0,
-                      fliplr = 0.0,
-#                       flipud = 0.0,
-#                       --------------
-                      
-                      cos_lr=True,
-#                       pose = 32.0,
-#                       box = 6.0,
-                      name="acc-dataset-SBAC-20260209"
-                      )
+results = model.train(
+    data="./dataset/lanepose-carkeypoint.yaml",
+    epochs=200,
+    batch=64,
+    #   imgsz=(512, 288),
+    imgsz=(640, 640),
+    # Use first CUDA device when available; fallback to CPU.
+    device=1,
+    amp=True,
+    workers=4,
+    #                       patience=0,
+    #                       --------------
+    #                       hsv_h = 0.0,
+    #                       hsv_s = 0.0,
+    #                       hsv_v = 0.0,
+    #                       translate = 0.0,
+    #                       scale = 0.0,
+    fliplr=0.0,
+    #                       flipud = 0.0,
+    #                       --------------
+    cos_lr=True,
+    #                       pose = 32.0,
+    #                       box = 6.0,
+    name="acc-dataset-SBAC-20260209",
+)
