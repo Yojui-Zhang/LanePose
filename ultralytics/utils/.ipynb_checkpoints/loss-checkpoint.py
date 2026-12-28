@@ -24,8 +24,7 @@ from ultralytics.utils import LOGGER, RANK
 
 
 class VarifocalLoss(nn.Module):
-    """
-    Varifocal loss by Zhang et al.
+    """Varifocal loss by Zhang et al.
 
     Implements the Varifocal Loss function for addressing class imbalance in object detection by focusing on
     hard-to-classify examples and balancing positive/negative samples.
@@ -57,11 +56,10 @@ class VarifocalLoss(nn.Module):
 
 
 class FocalLoss(nn.Module):
-    """
-    Wraps focal loss around existing loss_fcn(), i.e. criteria = FocalLoss(nn.BCEWithLogitsLoss(), gamma=1.5).
+    """Wraps focal loss around existing loss_fcn(), i.e. criteria = FocalLoss(nn.BCEWithLogitsLoss(), gamma=1.5).
 
-    Implements the Focal Loss function for addressing class imbalance by down-weighting easy examples and focusing
-    on hard negatives during training.
+    Implements the Focal Loss function for addressing class imbalance by down-weighting easy examples and focusing on
+    hard negatives during training.
 
     Attributes:
         gamma (float): The focusing parameter that controls how much the loss focuses on hard-to-classify examples.
@@ -573,8 +571,7 @@ class v8SegmentationLoss(v8DetectionLoss):
     def single_mask_loss(
         gt_mask: torch.Tensor, pred: torch.Tensor, proto: torch.Tensor, xyxy: torch.Tensor, area: torch.Tensor
     ) -> torch.Tensor:
-        """
-        Compute the instance segmentation loss for a single image.
+        """Compute the instance segmentation loss for a single image.
 
         Args:
             gt_mask (torch.Tensor): Ground truth mask of shape (N, H, W), where N is the number of objects.
@@ -606,8 +603,7 @@ class v8SegmentationLoss(v8DetectionLoss):
         imgsz: torch.Tensor,
         overlap: bool,
     ) -> torch.Tensor:
-        """
-        Calculate the loss for instance segmentation.
+        """Calculate the loss for instance segmentation.
 
         Args:
             fg_mask (torch.Tensor): A binary tensor of shape (BS, N_anchors) indicating which anchors are positive.
@@ -790,8 +786,7 @@ class v8PoseLoss(v8DetectionLoss):
     def calculate_keypoints_loss(
         self, masks, target_gt_idx, keypoints, batch_idx, stride_tensor, target_bboxes, pred_kpts
     ):
-        """
-        Calculate the keypoints loss for the model.
+        """Calculate the keypoints loss for the model.
 
         This function calculates the keypoints loss and keypoints object loss for a given batch. The keypoints loss is
         based on the difference between the predicted keypoints and ground truth keypoints. The keypoints object loss is
@@ -866,7 +861,7 @@ class v8PoseLoss(v8DetectionLoss):
 # ======================================================================================================
 
     def _ensure_csv_header(self):
-        """若 CSV 不存在或為空，寫入表頭。"""
+        """若 CSV 不存在或為空，寫入表頭。."""
         if RANK not in (0, -1):
             return
         needs_header = True
@@ -878,7 +873,7 @@ class v8PoseLoss(v8DetectionLoss):
                 writer.writerow(["iter", "curve_total_loss", "y_curve", "theta", "kappa", "calculate_curve_number"])
 
     def _log_curve_to_console(self, curve_loss_tensor):
-        """用 Ultralytics 的 LOGGER 印出曲線總 loss 與三子項。"""
+        """用 Ultralytics 的 LOGGER 印出曲線總 loss 與三子項。."""
         if RANK not in (0, -1):
             return
         t = self.curve_loss.last_terms
@@ -889,7 +884,7 @@ class v8PoseLoss(v8DetectionLoss):
         )
 
     def _append_curve_to_csv(self, curve_loss_tensor):
-        """把本次 iteration 的值追加寫入 results_curve.csv。"""
+        """把本次 iteration 的值追加寫入 results_curve.csv。."""
         if RANK not in (0, -1):
             return
         self._csv_step += 1
@@ -1019,8 +1014,7 @@ class v8OBBLoss(v8DetectionLoss):
     def bbox_decode(
         self, anchor_points: torch.Tensor, pred_dist: torch.Tensor, pred_angle: torch.Tensor
     ) -> torch.Tensor:
-        """
-        Decode predicted object bounding box coordinates from anchor points and distribution.
+        """Decode predicted object bounding box coordinates from anchor points and distribution.
 
         Args:
             anchor_points (torch.Tensor): Anchor points, (h*w, 2).
